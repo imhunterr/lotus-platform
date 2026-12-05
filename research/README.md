@@ -12,6 +12,9 @@ research/evaluation/.venv/bin/pip install -r research/evaluation/requirements.tx
 npm run research
 ```
 
+Python tests and mutation testing are separate from `npm run research`; see
+[`evaluation/MUTATION.md`](evaluation/MUTATION.md).
+
 `npm run research` runs the red team, the evaluation, the byte-for-byte dataset check and the
 figures, in that order, and stops at the first failure. It takes a few seconds. Each part can also
 run on its own:
