@@ -1,0 +1,6 @@
+# Python 3.11+ (mutmut itself supports 3.10+).
+-r requirements.txt
+pytest==9.2.0
+pytest-cov==7.1.0
+coverage==7.18.0
+mutmut==3.10.0

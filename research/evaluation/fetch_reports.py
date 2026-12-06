@@ -37,6 +37,15 @@ def text_of(html: str) -> str:
     return re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", " ", html))).strip()
 
 
+def source_key(path: Path) -> str:
+    """Repository-relative key for SOURCES.json, always POSIX-style.
+
+    The tracked SOURCES.json is generated on different operating systems, so keys must not
+    depend on the host path separator.
+    """
+    return path.relative_to(REPORTS).as_posix()
+
+
 def record(path: Path, url: str) -> None:
     """Adds or updates a file's entry in SOURCES.json: where it came from, when, and its hash."""
     digest = hashlib.sha256()
@@ -44,14 +53,14 @@ def record(path: Path, url: str) -> None:
         while chunk := f.read(1 << 20):
             digest.update(chunk)
     sources = json.loads(SOURCES.read_text()) if SOURCES.exists() else {}
-    sources[str(path.relative_to(REPORTS))] = {"url": url, "retrieved": TODAY, "sha256": digest.hexdigest()}
+    sources[source_key(path)] = {"url": url, "retrieved": TODAY, "sha256": digest.hexdigest()}
     SOURCES.write_text(json.dumps(dict(sorted(sources.items())), indent=2) + "\n")
 
 
 def download(url: str, path: Path) -> None:
     """Downloads to a .part file first, so an interrupted download never looks complete."""
     if path.exists():
-        if not SOURCES.exists() or str(path.relative_to(REPORTS)) not in json.loads(SOURCES.read_text()):
+        if not SOURCES.exists() or source_key(path) not in json.loads(SOURCES.read_text()):
             record(path, url)
         return
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -62,7 +71,7 @@ def download(url: str, path: Path) -> None:
                 f.write(chunk)
     path.with_suffix(".part").rename(path)
     record(path, url)
-    print(f"{path.relative_to(REPORTS)}: {path.stat().st_size / 1e6:.1f} MB")
+    print(f"{source_key(path)}: {path.stat().st_size / 1e6:.1f} MB")
 
 
 def fetch_fda() -> None:

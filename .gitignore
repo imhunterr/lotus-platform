@@ -13,6 +13,11 @@ packages/zk/circuits/build/
 # python
 __pycache__/
 .venv/
+.pytest_cache/
+.coverage
+**/.coverage
+research/evaluation/.mutmut/
+research/evaluation/mutation-results.txt
 research/evaluation/data/out/
 research/real-world-reports/*/*
 !research/real-world-reports/findings/*

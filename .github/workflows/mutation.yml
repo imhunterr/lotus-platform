@@ -1,0 +1,90 @@
+name: Mutation testing
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "research/evaluation/**"
+      - ".github/workflows/mutation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            research/evaluation/requirements-dev.txt
+            research/evaluation/requirements.txt
+      - name: Install evaluation dependencies
+        working-directory: research/evaluation
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+      - name: Run Python tests with coverage
+        working-directory: research/evaluation
+        run: python -m pytest --cov=. --cov-report=term-missing
+      - name: Run mutation testing
+        working-directory: research/evaluation
+        run: mutmut run --max-children 2
+      - name: Collect and verify results
+        if: always()
+        working-directory: research/evaluation
+        run: |
+          mutmut results | tee mutation-results.txt
+          mutmut export-cicd-stats
+          python - <<'PY'
+          import json
+          import pathlib
+          import sys
+          import tomllib
+
+          source_paths = tomllib.loads(pathlib.Path("pyproject.toml").read_text())["tool"]["mutmut"]["source_paths"]
+          configured = {pathlib.Path(source).name for source in source_paths}
+          production = {path.name for path in pathlib.Path(".").glob("*.py")}
+          untracked = sorted(production - configured)
+          if untracked:
+              sys.exit(f"add these modules to [tool.mutmut].source_paths: {', '.join(untracked)}")
+          mutants_dir = pathlib.Path(".mutmut")
+          expected = {}
+          for source in source_paths:
+              meta_path = mutants_dir / f"{source}.meta"
+              if not meta_path.is_file():
+                  sys.exit(f"mutmut produced no metadata for {source}")
+              exit_codes = json.loads(meta_path.read_text()).get("exit_code_by_key", {})
+              if not exit_codes:
+                  sys.exit(f"mutmut produced no mutants for {source}")
+              expected[source] = len(exit_codes)
+
+          stats = json.loads((mutants_dir / "mutmut-cicd-stats.json").read_text())
+          total = sum(expected.values())
+          accounted = sum(stats.get(key, 0) for key in (
+              "killed", "survived", "no_tests", "skipped", "suspicious", "timeout",
+              "check_was_interrupted_by_user", "segfault",
+          ))
+          if stats.get("total") != total or accounted != total or total == 0:
+              sys.exit(f"inconsistent mutation stats: {stats}; metadata total {total}")
+          print(
+              f"{total} mutants from {len(expected)} modules: "
+              f"{stats['killed']} killed, {stats['survived']} survived, "
+              f"{stats['timeout']} timed out, {stats['suspicious']} suspicious, "
+              f"{stats['no_tests']} without tests"
+          )
+          PY
+      - name: Upload mutation results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutmut-results
+          path: |
+            research/evaluation/mutation-results.txt
+            research/evaluation/.mutmut/mutmut-cicd-stats.json
+            research/evaluation/.mutmut/*.meta
+          if-no-files-found: error

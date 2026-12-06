@@ -1,0 +1,20 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+# Mutation testing for every first-party Python module in this directory. Run from
+# research/evaluation (see MUTATION.md); mutmut copies the listed files and tests/
+# into .mutmut and runs pytest there. Add new production modules to this list.
+[tool.mutmut]
+source_paths = [
+  "cohort.py",
+  "evaluate.py",
+  "fetch_reports.py",
+  "figures.py",
+  "manifest.py",
+  "openfda.py",
+  "real_world.py",
+]
+mutants_dir = ".mutmut"
+do_not_mutate = ["tests/*", "tests\\*"]
+pytest_add_cli_args_test_selection = ["tests"]
