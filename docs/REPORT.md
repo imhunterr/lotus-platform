@@ -57,14 +57,15 @@ LOTUS combines them for medicine recall, and adds two contributions of its own:
 
 **Results.**
 
-| Measure                                              | Result                                       |
-| ---------------------------------------------------- | -------------------------------------------- |
-| Precision on 200 real FDA recalls                    | LOTUS 99.8%, product-code matching 48.6%     |
-| Accuracy on the same recalls                         | LOTUS 99.3%, product-code matching 49.1%     |
-| One lot shared by 10 pharmacies                      | 8.07 fills per second, no failed fills       |
-| One lot shared by 4 pharmacies                       | 2.59–3.19 fills per second, up from 0.5–0.82 |
-| UK recalls stating their depth that reached patients | 7.5% (8 of 107)                              |
-| Tests passing                                        | 282 unit, 11 live Fabric, 3 browser journeys |
+| Measure                                              | Result                                                      |
+| ---------------------------------------------------- | ----------------------------------------------------------- |
+| Precision on 200 real FDA recalls                    | LOTUS 99.8%, product-code matching 48.6%                    |
+| Accuracy on the same recalls                         | LOTUS 99.3%, product-code matching 49.1%                    |
+| One lot shared by 10 pharmacies                      | 8.07 fills per second, no failed fills                      |
+| One lot shared by 4 pharmacies                       | 2.59–3.19 fills per second, up from 0.5–0.82                |
+| UK recalls stating their depth that reached patients | 7.5% (8 of 107)                                             |
+| Tests passing                                        | 323 unit, 87 evaluation, 11 live Fabric, 3 browser journeys |
+| Mutation testing of the evaluation code              | 80.3% of 2,575 mutants detected                             |
 
 The recall figures use simulated patients and assumed failure rates. Section 9.4 says exactly what is
 real and what is assumed.
@@ -572,10 +573,15 @@ The API, built on Express, has five jobs:
 - **The anonymous relay.** Patients have no session. Proofs and encrypted reports arrive here, and are
   submitted as one shared relay identity.
 - **The sealer.** Every 2 seconds it reads pending fills through a small dedicated query, not the
-  whole feed, and seals them.
+  whole feed, and seals them. A lot whose seal fails is retried on the next pass without holding up
+  the others, and a pass ends at once if the ledger can't be reached.
 - **Documents.** Files are encrypted with AES-256-GCM before they leave the API, so IPFS only ever
   receives ciphertext. The ledger stores the plaintext hash, the ciphertext hash and the IPFS address,
-  and the browser re-hashes every download and refuses a file that doesn't match.
+  and the browser re-hashes every download and refuses a file that doesn't match. A document id can
+  be registered only once, and the API refuses to serve a file whose ledger record no longer matches
+  it.
+- **Errors.** A rule or request error comes back with its code, message and status. Any other failure
+  returns a generic server error, and its details go only to the server log.
 
 The API serves all patients one cached copy of the public feed, refreshed at most every 5 seconds. Its
 own database, SQLite, holds staff accounts, sessions, invitations, encrypted files and the command
@@ -631,7 +637,7 @@ Every change to the ledger is one of these commands. "Relay" is the anonymous re
 | `createOrganization` | Operator                                       | A business type (not operator)                                                                                                                                                                                               | An organization                                                    |
 | `registerActor`      | Operator                                       | A known role, an active organization of that type, a new id                                                                                                                                                                  | A staff actor                                                      |
 | `revokeActor`        | Operator                                       | Not the operator's own access                                                                                                                                                                                                | The actor, marked inactive                                         |
-| `registerDocument`   | Manufacturer, distributor, pharmacy, regulator | A valid SHA-256 digest, and storage details when the file is on IPFS                                                                                                                                                         | A document record                                                  |
+| `registerDocument`   | Manufacturer, distributor, pharmacy, regulator | A new document id, a valid SHA-256 digest, and storage details when the file is on IPFS                                                                                                                                      | A document record                                                  |
 | `registerLot`        | Manufacturer                                   | A new lot id, a positive quantity, an expiry in the future                                                                                                                                                                   | The lot and the manufacturer's stock                               |
 | `ship`               | Manufacturer, distributor, pharmacy            | An active stock holder as recipient, not itself; recalled or expired stock only as a return; enough stock                                                                                                                    | A pending shipment; units move into transit                        |
 | `receive`            | The named recipient                            | The shipment exists and is still pending; accept or reject                                                                                                                                                                   | Units credited to the recipient, or returned to the sender         |
@@ -641,13 +647,14 @@ Every change to the ledger is one of these commands. "Relay" is the anonymous re
 | `transferPermit`     | The bound pharmacy                             | Not expired or exhausted, the patient's credential, another active pharmacy                                                                                                                                                  | The permit, bound to the new pharmacy                              |
 | `dispense`           | Pharmacy                                       | Lot not recalled or expired; permit found, current, for this product, unlocked by its secret, bound here or unbound, with enough balance; an unused commitment; the lot accepted here; stock never exceeds what was accepted | A pending fill, a used marker, a receipt; permit and stock updated |
 | `dispenseBatch`      | Pharmacy                                       | 1 to 50 fills, each checked as above; any failure cancels all                                                                                                                                                                | As `dispense`, for each fill                                       |
-| `seal`               | Relay                                          | 1 to 200 commitments, each a valid field number; the lot exists                                                                                                                                                              | Leaves, the new root and tree; pending fills deleted               |
+| `seal`               | Relay                                          | 1 to 200 commitments; the lot exists; stale or padded commitments are skipped                                                                                                                                                | Leaves, the new root and tree; pending fills deleted               |
 | `recall`             | Regulator                                      | The lot isn't already recalled; class 1, 2 or 3                                                                                                                                                                              | A permanent recall; the lot marked recalled                        |
 | `acknowledge`        | Relay                                          | The recall exists; the root was recorded and covers at least the floor; action 1–3; unused nullifier; valid proof                                                                                                            | The nullifier; the recall's response counts                        |
 | `report`             | Relay                                          | As above, with severity 1–5 and a 64-character report digest                                                                                                                                                                 | The nullifier, a report; the lot's counts and safety signal        |
 
-Errors come back as a code, a plain message and an HTTP status, for example `ANONYMITY_FLOOR` or
-`PERMIT_EXHAUSTED`. The engine raises an event for each change, such as `Dispensed`, `FillsSealed`,
+Commitments and nullifiers are accepted only in plain decimal form, with no leading zeros, so one
+number can never be stored under two ledger keys. Errors come back as a code, a plain message and an
+HTTP status, for example `ANONYMITY_FLOOR` or `PERMIT_EXHAUSTED`. The engine raises an event for each change, such as `Dispensed`, `FillsSealed`,
 `RecallIssued` and `SafetySignal`, which the live console shows.
 
 ### 7.2 Records
@@ -683,28 +690,28 @@ pending fills and root keys. A new field stays private unless someone adds it to
 All endpoints are under `/api`. Staff endpoints need a session and a CSRF token; public and anonymous
 endpoints need neither.
 
-| Endpoint                                               | Who               | Purpose                                                   |
-| ------------------------------------------------------ | ----------------- | --------------------------------------------------------- |
-| `GET /session`, `POST /login`, `POST /logout`          | Staff             | Sign in and out                                           |
-| `POST /setup`                                          | First user        | Create the operator account, from the local computer only |
-| `POST /invitations`, `GET /invitations`                | Operator          | Invite staff, and list invitations                        |
-| `GET /invitations/:token`, `POST /join`                | Invitee           | Read and accept an invitation                             |
-| `GET /workspace`                                       | Staff             | The role's view of the ledger                             |
-| `POST /commands`                                       | Staff             | Run a command (section 7.1)                               |
-| `GET /audit`                                           | Operator, auditor | The command journal                                       |
-| `GET /integrations`                                    | Operator, auditor | Fabric, FireFly and IPFS details                          |
-| `POST /documents`, `GET /documents/:id`                | Staff             | Upload an encrypted file, download and verify it          |
-| `GET /receipts/:id`                                    | Pharmacy          | A signed dispense receipt                                 |
-| `GET /reports/:id`                                     | Regulator         | Decrypt a side-effect report                              |
-| `PUT /drafts/:id`, `GET /drafts/:id`                   | Staff             | Save and reload unsent forms                              |
-| `POST /imports/fetch`, `POST /imports`, `GET /imports` | Regulator         | Import outside recall notices                             |
-| `POST /sandbox/replay`                                 | Regulator         | Run the replay lab, on the sandbox profile only           |
-| `GET /ledger/status`, `/activity`, `/stream`           | Staff             | Network health, recent commands, the live event stream    |
-| `GET /public/feed`                                     | Anyone            | The public feed the phones match against                  |
-| `GET /public/verify`                                   | Anyone            | A pack's registration, expiry, recall and custody         |
-| `GET /public/safety-key`                               | Anyone            | The safety authority's public encryption key              |
-| `POST /anonymous/upload`                               | Patients          | Upload an encrypted report description                    |
-| `POST /anonymous/ack`, `POST /anonymous/report`        | Patients          | Submit a proof through the relay                          |
+| Endpoint                                               | Who               | Purpose                                                                    |
+| ------------------------------------------------------ | ----------------- | -------------------------------------------------------------------------- |
+| `GET /session`, `POST /login`, `POST /logout`          | Staff             | Sign in and out                                                            |
+| `POST /setup`                                          | First user        | Create the operator account, from the local computer only                  |
+| `POST /invitations`, `GET /invitations`                | Operator          | Invite staff, and list invitations                                         |
+| `GET /invitations/:token`, `POST /join`                | Invitee           | Read and accept an invitation                                              |
+| `GET /workspace`                                       | Staff             | The role's view of the ledger                                              |
+| `POST /commands`                                       | Staff             | Run a command (section 7.1)                                                |
+| `GET /audit`                                           | Operator, auditor | The command journal                                                        |
+| `GET /integrations`                                    | Operator, auditor | Fabric, FireFly and IPFS details                                           |
+| `POST /documents`, `GET /documents/:id`                | Staff             | Upload an encrypted file; download it, checked against the ledger's digest |
+| `GET /receipts/:id`                                    | Pharmacy          | A signed dispense receipt                                                  |
+| `GET /reports/:id`                                     | Regulator         | Decrypt a side-effect report                                               |
+| `PUT /drafts/:id`, `GET /drafts/:id`                   | Staff             | Save and reload unsent forms                                               |
+| `POST /imports/fetch`, `POST /imports`, `GET /imports` | Regulator         | Import outside recall notices                                              |
+| `POST /sandbox/replay`                                 | Regulator         | Run the replay lab, on the sandbox profile only                            |
+| `GET /ledger/status`, `/activity`, `/stream`           | Staff             | Network health, recent commands, the live event stream                     |
+| `GET /public/feed`                                     | Anyone            | The public feed the phones match against                                   |
+| `GET /public/verify`                                   | Anyone            | A pack's registration, expiry, recall and custody                          |
+| `GET /public/safety-key`                               | Anyone            | The safety authority's public encryption key                               |
+| `POST /anonymous/upload`                               | Patients          | Upload an encrypted report description                                     |
+| `POST /anonymous/ack`, `POST /anonymous/report`        | Patients          | Submit a proof through the relay                                           |
 
 Every address is limited to 300 requests a minute.
 
@@ -820,20 +827,27 @@ through regulators and licensed organizations.
 
 ### 9.1 Correctness
 
-| Suite            | Tests | Runs against                                         |
-| ---------------- | ----- | ---------------------------------------------------- |
-| Rule engine      | 49    | The rule engine, including real proofs               |
-| Zero knowledge   | 16    | The real circuit and prover                          |
-| Chaincode        | 10    | The Fabric contract                                  |
-| API              | 36    | The HTTP API on the local ledger                     |
-| Web              | 171   | Components and client logic                          |
-| Live Fabric      | 11    | The running network, through the Gateway and FireFly |
-| Browser journeys | 3     | Every role, through the real interface               |
+| Suite            | Tests | Runs against                                          |
+| ---------------- | ----- | ----------------------------------------------------- |
+| Rule engine      | 53    | The rule engine, including real proofs                |
+| Zero knowledge   | 18    | The real circuit and prover                           |
+| Chaincode        | 12    | The Fabric contract                                   |
+| API              | 56    | The HTTP API on the local ledger                      |
+| Web              | 184   | Components and client logic                           |
+| Evaluation       | 87    | The Python evaluation pipeline, offline, 99% of lines |
+| Live Fabric      | 11    | The running network, through the Gateway and FireFly  |
+| Browser journeys | 3     | Every role, through the real interface                |
 
 All pass. The three browser journeys (supply chain, patient, and care and safety) pass both on the
 local ledger and on real Fabric, FireFly and IPFS, with real proofs verified in chaincode. One test
 records every ledger key that two fills at different pharmacies read and write, and confirms they share
 none.
+
+Continuous integration runs on every change to the main branch: type checking, every unit suite and a
+production build, then a fresh Fabric network on which the live tests run. A separate workflow runs the
+evaluation tests with coverage and mutation testing on every pull request that changes the evaluation
+code (section 9.6). The browser journeys are run locally, on the local ledger and on Fabric, but are
+not yet part of continuous integration.
 
 ### 9.2 Security simulations
 
@@ -966,6 +980,24 @@ compressed, and every patient downloads all of it.
 
 Every round is in [the benchmark results](benchmarks/README.md).
 
+### 9.6 Test quality
+
+Passing tests show the code does what the tests check; mutation testing shows whether the tests would
+notice if it didn't. A tool makes many small deliberate changes to the code, called mutants (a `+`
+becomes a `-`, a condition is flipped, a value is replaced), and counts how many make at least one
+test fail.
+
+For the Python evaluation pipeline, mutmut made 2,575 mutants across its seven modules. The tests
+caught 2,066 and timed out on 2 more (a timeout also counts as caught), so 80.3% were detected, and
+none was left without a test that runs it. Of the 507 that survived, 442 only change how a figure is
+drawn, such as a color or a label's position, which the tests deliberately don't pin. The rest are
+triaged one by one in `research/evaluation/MUTATION.md`. The same run on continuous integration gives
+identical counts. The evaluation tests also cover 99% of the pipeline's lines, all but the lines that
+start each script.
+
+The TypeScript rule engine, circuit code and API are tested with real proofs, real HTTP requests and a
+live Fabric network, but are not yet mutation-tested (section 12).
+
 ## 10. Security: what is protected, and where it stops
 
 ### 10.1 What LOTUS protects
@@ -1003,6 +1035,8 @@ Every round is in [the benchmark results](benchmarks/README.md).
 | Nobody joins a lot after its recall     | A recall blocks dispensing                             | Engine tests                                       |
 | No single organization forges a record  | Both organizations must endorse                        | The endorsement policy                             |
 | Small regional counts stay hidden       | Suppression under five, plus a second cell when needed | 20.6% of cells would otherwise show 2 or fewer     |
+| One number, one ledger key              | Commitments and nullifiers only in plain decimal form  | Engine tests, including real proofs                |
+| A document can't be taken over          | An id is registered once; downloads recheck the record | Engine and API tests                               |
 
 ### 10.4 Where it stops
 
@@ -1034,7 +1068,32 @@ Every round is in [the benchmark results](benchmarks/README.md).
 Passwords use scrypt with a per-user salt. Staff join by single-use invitation. Sessions use cookies
 with CSRF tokens. First-run setup only works from the computer running LOTUS. The API limits each
 address to 300 requests a minute and sets a strict Content Security Policy, and every network port is
-bound to the local machine.
+bound to the local machine. Signing out, signing in or an expired session clears every cached staff
+answer in the browser. API answers are never kept by browsers or proxies; only the web app's bundles,
+whose names change with their content, are cached. Unexpected failures return a generic error, with
+the details only in the server log.
+
+### 10.6 Findings from code review
+
+A module-by-module review of the whole codebase looked for faults and security weaknesses. Every
+finding was fixed together with a test that fails without the fix. These were the security-relevant
+ones:
+
+| Weakness                                                                                                                                                 | Now                                                                                                 |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Any staff member allowed to register documents could register another organization's document id again, changing its digest, owner or public flag        | An id is registered once, and a download is refused if the ledger record no longer matches the file |
+| A commitment or nullifier written with a leading zero was a second ledger key for the same number, so a code could be reused or a response counted twice | Only the plain decimal form is accepted                                                             |
+| Answers cached in the browser, such as decrypted reports, receipts and drafts, could outlive the session                                                 | Signing out, signing in and an expired session clear them                                           |
+| An unexpected server error returned its raw message, which could include SQL or configuration details                                                    | A generic error is returned, and the details are logged                                             |
+| The chaincode released whole organization records to any enrolled identity                                                                               | Only the id, name, type and status are released                                                     |
+| The chaincode's prefix scans skipped keys containing characters such as emoji                                                                            | Scans use an exact upper bound                                                                      |
+| A request field named `toString` made the server fail when reading it as text                                                                            | Such fields are refused as bad input                                                                |
+
+Other findings improved robustness. The sealer keeps sealing the remaining lots when one fails, and
+stops early when the ledger is unreachable. Refusals on Fabric carry the same HTTP status as on the
+local ledger, while a refusal of the API's own identities is logged as a server fault. A new staff
+member's certificate skips any that the ledger already holds. Every fix is covered by the test counts
+in section 9.1.
 
 ## 11. Limitations
 
@@ -1051,6 +1110,8 @@ bound to the local machine.
   hasn't been reviewed by native speakers or clinicians.
 - **This is a single-host deployment,** with `cryptogen` identities, one orderer and a local trusted
   setup.
+- **Some checks aren't automated yet.** The browser journeys are run by hand, the TypeScript has no
+  linter beyond the type checker and formatter, and mutation testing covers only the evaluation code.
 - **The novelty search is incomplete.** OpenAlex, Crossref and web searches found no system combining
   these parts, but IEEE Xplore, Scopus, ACM and patent databases still need checking.
 
@@ -1062,6 +1123,8 @@ bound to the local machine.
 4. Measure proving time on low-end phones.
 5. Run a small usability study with pharmacists and patients.
 6. Run a public trusted setup, on a network operated by independent organizations.
+7. Run the browser journeys and a static linter in continuous integration, and extend mutation
+   testing to the rule engine and the zero-knowledge code.
 
 ## 13. Running it
 
@@ -1072,15 +1135,19 @@ npm run demo -- --fabric  # real Fabric, FireFly, IPFS and chaincode proofs, abo
 ```
 
 The [demo guide](DEMO.md) walks through the whole story in about ten minutes. Commands for tests,
-benchmarks and research are in the [README](../README.md).
+benchmarks and research are in the [README](../README.md). To read the code itself, start with the
+[learning guide](../LEARNING_GUIDE.md), which gives a reading order and follows one dispense through
+every layer.
 
-| Command                                                                  | Reproduces  |
-| ------------------------------------------------------------------------ | ----------- |
-| `npm test`, `npm run test:fabric`                                        | Section 9.1 |
-| `npm run research`                                                       | Section 9.2 |
-| `research/evaluation/.venv/bin/python research/evaluation/real_world.py` | Section 9.3 |
-| `npm run replay -w research/redteam`                                     | Section 9.4 |
-| `npm run bench`                                                          | Section 9.5 |
+| Command                                                                    | Reproduces  |
+| -------------------------------------------------------------------------- | ----------- |
+| `npm test`, `npm run test:fabric`                                          | Section 9.1 |
+| `research/evaluation/.venv/bin/python -m pytest research/evaluation/tests` | Section 9.1 |
+| `mutmut run` in `research/evaluation` (see `MUTATION.md` there)            | Section 9.6 |
+| `npm run research`                                                         | Section 9.2 |
+| `research/evaluation/.venv/bin/python research/evaluation/real_world.py`   | Section 9.3 |
+| `npm run replay -w research/redteam`                                       | Section 9.4 |
+| `npm run bench`                                                            | Section 9.5 |
 
 ## 14. Glossary
 
@@ -1100,6 +1167,7 @@ benchmarks and research are in the [README](../README.md).
 | Lot                  | A batch of a medicine made together, with one lot number                                   |
 | Merkle path          | The sibling hashes that prove a leaf is under a root                                       |
 | Merkle root          | The single hash that summarizes a whole tree                                               |
+| Mutation testing     | Making small deliberate changes to the code to check that the tests notice them            |
 | MVCC conflict        | Fabric rejecting a transaction because a key it read changed before it was validated       |
 | Nullifier            | A per-topic hash of the patient's secret, stored to stop a second response                 |
 | Pending fill         | A fill recorded on the ledger but not yet sealed into its lot's tree                       |
