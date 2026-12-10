@@ -32,7 +32,7 @@
     "test:fabric": "node scripts/test-fabric.mjs",
     "test:e2e": "npm run e2e:supply -w apps/web && npm run e2e:patient -w apps/web && npm run e2e:care -w apps/web",
     "test:e2e:fabric": "node scripts/e2e-fabric.mjs",
-    "typecheck": "npm run typecheck -w packages/domain && npm run typecheck -w packages/zk && npm run typecheck -w chaincode && npm run typecheck -w apps/api && npm run typecheck -w apps/web && npm run typecheck -w research/redteam && tsc -p network",
+    "typecheck": "npm run typecheck -w packages/domain && npm run typecheck -w packages/zk && npm run typecheck -w chaincode && npm run typecheck -w apps/api && npm run typecheck -w apps/web && npm run typecheck -w research/redteam && tsc -p network && tsc -p deploy",
     "research": "node research/run.ts",
     "bench": "node bench/run.ts",
     "format": "prettier --write ."

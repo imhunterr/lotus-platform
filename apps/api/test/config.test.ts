@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { createApp } from "../src/app.ts";
 import { loadConfig, repoRoot, StartupError } from "../src/config.ts";
+import { startService } from "./support/harness.ts";
 
 test("profiles choose ledger mode, sandbox, port and an isolated data directory", () => {
   const dev = loadConfig("dev", {});
@@ -76,4 +77,32 @@ test("a data directory stays bound to the ledger profile that created it", async
   } finally {
     rmSync(dataDir, { recursive: true, force: true });
   }
+});
+
+test("LOTUS_TRUST_PROXY=1 is the only value that trusts a proxy", () => {
+  assert.equal(loadConfig("local", {}).trustProxy, false);
+  assert.equal(loadConfig("local", { LOTUS_TRUST_PROXY: "1" }).trustProxy, true);
+  assert.equal(loadConfig("local", { LOTUS_TRUST_PROXY: "yes" }).trustProxy, false);
+});
+
+/** Sends `count` requests that a proxy says came from `visitor`; returns the last status. */
+async function requestsFrom(base: string, visitor: string, count: number) {
+  let status = 0;
+  for (let request = 0; request < count; request++)
+    status = (await fetch(`${base}/api/session`, { headers: { "X-Forwarded-For": visitor } }))
+      .status;
+  return status;
+}
+
+test("behind a trusted proxy, each visitor has their own rate limit", async (t) => {
+  const { base } = await startService(t, { trustProxy: true });
+  assert.equal(await requestsFrom(base, "203.0.113.1", 300), 200);
+  assert.equal(await requestsFrom(base, "203.0.113.1", 1), 429);
+  assert.equal(await requestsFrom(base, "203.0.113.2", 1), 200);
+});
+
+test("without a trusted proxy, a forwarded address cannot escape the rate limit", async (t) => {
+  const { base } = await startService(t);
+  assert.equal(await requestsFrom(base, "203.0.113.1", 300), 200);
+  assert.equal(await requestsFrom(base, "203.0.113.2", 1), 429);
 });

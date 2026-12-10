@@ -6,6 +6,8 @@ import { issuePatientLink, registerLot, signInStaff } from "./seed/world.ts";
 const PRODUCT = { name: "Metrolene 500 mg tablets", code: "SMPL-2002-30" };
 
 const baseUrl = `http://127.0.0.1:${process.env.PORT ?? "8787"}`;
+// The address people open in a browser, for the printed link. On a server it is the public one.
+const publicUrl = process.env.LOTUS_PUBLIC_URL ?? baseUrl;
 
 try {
   const world = await signInStaff(baseUrl);
@@ -13,7 +15,7 @@ try {
   const lotNumber = `TB${Date.now().toString(36).slice(-6).toUpperCase()}`;
   console.log(`Registering lot ${lotNumber} and moving it to Northside Pharmacy`);
   await registerLot(world, PRODUCT.name, PRODUCT.code, lotNumber, ["Northside"]);
-  const link = await issuePatientLink(world, baseUrl, PRODUCT.code);
+  const link = await issuePatientLink(world, publicUrl, PRODUCT.code);
   console.log(
     `\nDispense lot ${lotNumber} at Northside Pharmacy, then recall it as the authority.`,
   );

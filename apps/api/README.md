@@ -118,6 +118,7 @@ built web app. If startup fails, one line says what is missing.
 | `LOTUS_IPFS_API`       | `http://127.0.0.1:15001` in fabric mode          | Kubo RPC; documents stay in SQLite if unset |
 | `LOTUS_WEB_DIST`       | `apps/web/dist`                                  | built web app to serve                      |
 | `LOTUS_SECURE_COOKIES` | unset                                            | `1` marks the session cookie `Secure`       |
+| `LOTUS_TRUST_PROXY`    | unset                                            | `1` reads visitor addresses from one proxy  |
 | `LOTUS_WEB_PORT`       | Vite default                                     | `npm run dev` only: Vite port               |
 
 A data directory is bound to the ledger that created it (`ledger-profile.json`); use a

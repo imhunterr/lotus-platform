@@ -2,8 +2,11 @@
 // demo` uses the local ledger; `npm run demo -- --fabric` runs the same story on Hyperledger
 // Fabric with FireFly, IPFS and proofs checked by the chaincode. Every run starts empty and seeds
 // through the same HTTP API a browser uses.
+//
+// `--seed-only` starts nothing: it seeds an empty API that is already running, such as the one on
+// a server (docs/DEPLOY.md). LOTUS_PUBLIC_URL sets the address the printed links use.
 import { spawn, spawnSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { apiClient } from "./seed/client.ts";
 import { submitAcknowledgement, submitReport } from "./seed/proofs.ts";
@@ -18,8 +21,12 @@ import {
 } from "./seed/world.ts";
 
 const fabric = process.argv.includes("--fabric");
+const seedOnly = process.argv.includes("--seed-only");
 const port = process.env.PORT ?? "8787";
+// Seeding always talks to this computer's own address: first-run setup accepts no other.
 const baseUrl = `http://127.0.0.1:${port}`;
+// The address people open in a browser, for the printed links. On a server it is the public one.
+const publicUrl = process.env.LOTUS_PUBLIC_URL ?? baseUrl;
 
 const say = (message: string) => console.log(`\n▸ ${message}`);
 
@@ -57,11 +64,12 @@ function startApi(ledger: Record<string, string>) {
     process.on(signal, () => api.kill("SIGTERM"));
 }
 
-/** Polls the API every half second, for up to a minute, until it answers. */
-async function waitForApi() {
+/** Polls the API every half second, for up to a minute, until it answers; returns its ledger. */
+async function waitForApi(): Promise<string> {
   for (let attempt = 0; attempt < 120; attempt++) {
     try {
-      if ((await fetch(`${baseUrl}/api/session`)).ok) return;
+      const response = await fetch(`${baseUrl}/api/session`);
+      if (response.ok) return ((await response.json()) as { ledger: string }).ledger;
     } catch {
       // Not listening yet.
     }
@@ -93,10 +101,12 @@ async function closedRecall({ staff, lots, patients }: World) {
   );
 }
 
-function printGuide(link: string, lotNumber: string) {
+function printGuide(link: string, lotNumber: string, onFabric: boolean) {
   const row = (who: string, email: string) => console.log(`  ${who.padEnd(20)} ${email}`);
-  console.log(`\nLOTUS demo is running on ${fabric ? "Hyperledger Fabric" : "the local ledger"}.`);
-  console.log(`\n  Console   ${baseUrl}/login`);
+  console.log(
+    `\nLOTUS demo is running on ${onFabric ? "Hyperledger Fabric" : "the local ledger"}.`,
+  );
+  console.log(`\n  Console   ${publicUrl}/login`);
   console.log(`  Password  ${PASSWORD} (every account)\n`);
   row("Operator", operatorEmail);
   row("Manufacturer", staffEmail("Maker"));
@@ -109,22 +119,31 @@ function printGuide(link: string, lotNumber: string) {
   console.log(`\n  ${link}\n`);
   console.log(`Dispense lot ${lotNumber} at Northside Pharmacy, then recall it as the authority.`);
   console.log("Rehearsing again? `npm run demo:refill` adds a new lot and prescription.");
-  console.log("Press Ctrl+C to stop.\n");
+  if (!seedOnly) console.log("Press Ctrl+C to stop.");
+  console.log("");
 }
 
 try {
-  // Always rebuilt: a stale bundle would quietly show an older app than the code on disk.
-  say("Building the web app");
-  runOrThrow("npm", ["run", "build"]);
-  rmSync(demoDataDir, { recursive: true, force: true });
-  startApi(fabric ? fabricEnvironment() : {});
-  await waitForApi();
-  say(`Seeding organizations, lots and fills${fabric ? ": about four minutes on Fabric" : ""}`);
+  if (seedOnly) {
+    // The running API keeps its own data; this folder only receives the patient link file.
+    mkdirSync(demoDataDir, { recursive: true });
+  } else {
+    // Always rebuilt: a stale bundle would quietly show an older app than the code on disk.
+    say("Building the web app");
+    runOrThrow("npm", ["run", "build"]);
+    rmSync(demoDataDir, { recursive: true, force: true });
+    startApi(fabric ? fabricEnvironment() : {});
+  }
+  const onFabric = (await waitForApi()) === "fabric";
+  say(`Seeding organizations, lots and fills${onFabric ? ": about four minutes on Fabric" : ""}`);
   const world = await seedWorld(baseUrl);
   say("Recording a recall with anonymous responses, proved with real zero-knowledge proofs");
   await closedRecall(world);
   const { underReview } = world.lots;
-  printGuide(await issuePatientLink(world, baseUrl, underReview.code), underReview.lotNumber);
+  const link = await issuePatientLink(world, publicUrl, underReview.code);
+  printGuide(link, underReview.lotNumber, onFabric);
+  // The proof library keeps worker threads alive; with no API of its own to run, the script ends.
+  if (seedOnly) process.exit(0);
 } catch (error) {
   console.error(`LOTUS demo failed: ${(error as Error).message}`);
   process.exit(1);

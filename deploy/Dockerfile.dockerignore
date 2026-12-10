@@ -1,0 +1,23 @@
+# Build context of deploy/Dockerfile: package manifests, the web app's sources, and what the API
+# and the demo seed run. Docker reads this file instead of /.dockerignore for that Dockerfile.
+*
+!package.json
+!package-lock.json
+!**/package.json
+!tsconfig.base.json
+!apps/api/src
+!apps/web
+!packages/domain
+!packages/zk
+!scripts
+!network/lib/settings.ts
+!deploy/connect-fabric.ts
+**/node_modules
+# BuildKit still sends package.json files from inside node_modules without this line.
+**/node_modules/**
+apps/web/dist
+apps/web/e2e
+apps/web/test-results
+**/test
+**/*.test.ts
+**/*.test.tsx

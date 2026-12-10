@@ -21,6 +21,13 @@ export interface Config {
   webDist: string | null;
   secureCookies: boolean;
   /**
+   * True when one reverse proxy (such as the one in front of a hosted server) sits between
+   * browsers and the API. The API then reads each visitor's address from the proxy's
+   * X-Forwarded-For header, so the rate limit counts every visitor separately instead of
+   * counting them all as the proxy.
+   */
+  trustProxy: boolean;
+  /**
    * How often an empty comment is written to each live ledger stream (server-sent events),
    * so proxies and browsers do not drop the connection as idle.
    */
@@ -87,6 +94,7 @@ export function resolveConfig(input: Partial<Config> = {}): Config {
     // A folder without a built index.html is treated as no web app at all.
     webDist: webDist && existsSync(resolve(webDist, "index.html")) ? webDist : null,
     secureCookies: input.secureCookies ?? false,
+    trustProxy: input.trustProxy ?? false,
     heartbeatMs: input.heartbeatMs ?? 15_000,
     sealIntervalMs: input.sealIntervalMs ?? 2_000,
     anonymityFloor: input.anonymityFloor ?? ANONYMITY_FLOOR,
@@ -117,6 +125,7 @@ export function loadConfig(
     host: env.HOST ?? "127.0.0.1",
     port,
     secureCookies: env.LOTUS_SECURE_COOKIES === "1",
+    trustProxy: env.LOTUS_TRUST_PROXY === "1",
     ipfsApi: env.LOTUS_IPFS_API ?? (mode === "fabric" ? DEFAULT_IPFS_API : null),
   };
   // In development Vite serves the web app, so the API never serves a stale build.

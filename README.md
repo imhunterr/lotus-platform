@@ -68,6 +68,8 @@ Open <http://127.0.0.1:8787>. The first staff sign-in sets up the operator accou
 
 Browser journeys need Chromium: set `CHROMIUM_PATH` if Playwright can't find it. Run one with `npm run e2e:patient -w apps/web`, `e2e:supply` or `e2e:care`.
 
+To host LOTUS on a server running Coolify, on the real Fabric network, follow [the hosting guide](docs/DEPLOY.md).
+
 ## Repository
 
 | Path              | Contents                                                                                   |
@@ -81,6 +83,7 @@ Browser journeys need Chromium: set `CHROMIUM_PATH` if Playwright can't find it.
 | `bench`           | Caliper workloads                                                                          |
 | `research`        | Adversary simulations and the recall evaluation pipeline                                   |
 | `scripts`         | The dev runner, the demo, test runners and the shared seed                                 |
+| `deploy`          | The container image and Coolify Compose file for hosting on a server                       |
 | `docs`            | The full report, demo guide, benchmark results, figures and a standalone `guide/` page     |
 
 Each package has its own README. Start with [the report](docs/REPORT.md), which explains the whole system from the basics up. To find your way around the code itself, read the [learning guide](LEARNING_GUIDE.md): a reading order, one action traced through every layer, and a glossary.

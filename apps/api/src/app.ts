@@ -142,6 +142,10 @@ function buildExpressApp(context: AppContext): Express {
   const app = express();
   // Drops the "X-Powered-By: Express" header, which only helps an attacker identify the server.
   app.disable("x-powered-by");
+  // Behind one proxy, req.ip is the visitor's address from X-Forwarded-For, not the proxy's.
+  // First-run setup still checks the connection's own address, so it stays limited to this
+  // computer.
+  if (config.trustProxy) app.set("trust proxy", 1);
   app.use(securityHeaders);
   app.use(express.json({ limit: "8mb", reviver: refuseConversionOverrides }));
   app.use("/api", rateLimit(), sessionMiddleware(db));

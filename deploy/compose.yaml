@@ -1,0 +1,37 @@
+# LOTUS on a Coolify server (docs/DEPLOY.md). Coolify builds the image from deploy/Dockerfile, runs
+# it, and routes the domain set on its Domains page to port 8787. The Fabric network is not part of
+# this file: `npm run network:up` starts it first, from the repository cloned to /opt/lotus.
+#
+# In Coolify: Base Directory `/deploy`, Docker Compose Location `/compose.yaml`.
+services:
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    environment:
+      # Filled in on Coolify's Environment Variables page; deploying stops until both have values.
+      LOTUS_PUBLIC_URL: ${LOTUS_PUBLIC_URL:?}
+      LOTUS_DEMO_PASSWORD: ${LOTUS_DEMO_PASSWORD:?}
+      # The network's own connection files, and the copies deploy/connect-fabric.ts makes from them.
+      LOTUS_FABRIC_STATE: /opt/lotus/network/.state
+      LOTUS_FABRIC_CONFIG: /data/fabric/gateway.json
+      LOTUS_FIREFLY_CONFIG: /data/fabric/firefly.json
+      LOTUS_IPFS_API: http://ipfs:5001
+      LOTUS_DATA_DIR: /data/api
+      # Browsers reach the app only through Coolify's proxy, over HTTPS.
+      LOTUS_SECURE_COOKIES: "1"
+      LOTUS_TRUST_PROXY: "1"
+    volumes:
+      - lotus-data:/data
+      # The certificates and keys the connection files name, at the same path as on the server.
+      - /opt/lotus/network/.state:/opt/lotus/network/.state:ro
+    networks: [lotus]
+
+networks:
+  # Created by `npm run network:up` (network/compose.yaml); the peers, FireFly and IPFS are on it.
+  lotus:
+    external: true
+
+volumes:
+  lotus-data:

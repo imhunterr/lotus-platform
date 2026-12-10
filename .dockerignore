@@ -1,10 +1,12 @@
-# The only image built from the repository root is chaincode/Dockerfile.
-# Send it package manifests plus the sources the chaincode runs; nothing else.
+# For chaincode/Dockerfile, built from the repository root: package manifests plus the sources
+# the chaincode runs, nothing else. deploy/Dockerfile has its own Dockerfile.dockerignore.
 *
 !package.json
 !package-lock.json
 !**/package.json
 **/node_modules
+# BuildKit still sends package.json files from inside node_modules without this line.
+**/node_modules/**
 !chaincode/src
 !packages/domain
 !packages/zk/src
